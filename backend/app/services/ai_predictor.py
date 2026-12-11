@@ -178,6 +178,48 @@ class AIPredictionEngine:
             logger.error(f"Analysis failed for {asset_symbol}: {e}")
             return {"asset": asset_symbol, "signal": "HOLD", "error": str(e)}
 
+    def train_model_rf(self, df: pd.DataFrame):
+        from sklearn.ensemble import RandomForestRegressor
+        df_feat = self._compute_features(df)
+        if df_feat.empty or len(df_feat) < 50:
+            logger.error("Insufficient data for RF training")
+            return None
+        feats = ["Dist_SMA10", "Dist_SMA30", "Dist_SMA200", "Dist_VWAP", "RSI", "MACD", "Daily_Ret", "Volat_Ratio"]
+        df_feat = df_feat.copy()
+        df_feat["Target"] = df_feat["Close"].pct_change(-1) * 100
+        df_feat = df_feat.dropna(subset=feats + ["Target"])
+        X, y = df_feat[feats].values, df_feat["Target"].values
+        logger.info(f"Training RF on {len(X)} samples...")
+        model = RandomForestRegressor(n_estimators=200, oob_score=True, n_jobs=-1, random_state=42)
+        model.fit(X, y)
+        logger.info(f"RF OOB R²={model.oob_score_:.3f}")
+        return model
+
+    def train_model_ann(self, df: pd.DataFrame):
+        from sklearn.neural_network import MLPRegressor
+        from sklearn.preprocessing import StandardScaler
+        df_feat = self._compute_features(df)
+        if df_feat.empty or len(df_feat) < 50:
+            logger.error("Insufficient data for ANN training")
+            return None
+        feats = ["Dist_SMA10", "Dist_SMA30", "Dist_SMA200", "Dist_VWAP", "RSI", "MACD", "Daily_Ret", "Volat_Ratio"]
+        df_feat = df_feat.copy()
+        df_feat["Target"] = df_feat["Close"].pct_change(-1) * 100
+        df_feat = df_feat.dropna(subset=feats + ["Target"])
+        X, y = df_feat[feats].values, df_feat["Target"].values
+        scaler = StandardScaler()
+        X_sc = scaler.fit_transform(X)
+        logger.info(f"Training ANN on {len(X)} sequences...")
+        model = MLPRegressor(
+            hidden_layer_sizes=(64, 32), max_iter=300,
+            early_stopping=True, validation_fraction=0.1,
+            n_iter_no_change=15, random_state=42
+        )
+        model.fit(X_sc, y)
+        model.scaler = scaler
+        logger.info(f"ANN best_val_score={model.best_validation_score_:.4f}")
+        return model
+
     def get_realtime_price(self, symbol: str) -> float:
         try:
             ticker = yf.Ticker(symbol)
